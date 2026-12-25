@@ -1,0 +1,27 @@
+# envsubst '$NCCL_IMAGE' < efa-test-pod.yaml | kubectl apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: efa-test
+spec:
+  restartPolicy: Never
+  nodeSelector:
+    role: gpu
+  containers:
+    - name: test
+      image: ${NCCL_IMAGE}
+      command: ["/bin/bash", "-c"]
+      args:
+        - |
+          echo "===== nvidia-smi ====="
+          nvidia-smi
+          echo "===== nvidia-smi topo -m ====="
+          nvidia-smi topo -m
+          echo "===== EFA devices ====="
+          ls -l /dev/infiniband/
+          echo "===== fi_info -p efa ====="
+          /opt/amazon/efa/bin/fi_info -p efa -t FI_EP_RDM
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+          vpc.amazonaws.com/efa: 1

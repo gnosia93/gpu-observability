@@ -1,0 +1,23 @@
+nodeSelector:
+  role: gpu
+
+tolerations:
+  - operator: Exists
+
+# dcp-metrics-included.csv : 기본 메트릭 + DCP(프로파일링) 메트릭
+#   DCGM_FI_PROF_SM_ACTIVE, PIPE_TENSOR_ACTIVE, DRAM_ACTIVE, PCIE_TX/RX_BYTES, NVLINK_TX/RX_BYTES ...
+# -c 5000 : 5초마다 수집 (기본 30초)
+arguments:
+  - "-f"
+  - "/etc/dcgm-exporter/dcp-metrics-included.csv"
+  - "-c"
+  - "5000"
+
+serviceMonitor:
+  enabled: true
+  interval: 5s
+  # dcgm-exporter 가 붙여주는 pod/namespace/container (GPU 를 쓰는 워크로드) 라벨을 그대로 유지
+  honorLabels: true
+  relabelings:
+    - sourceLabels: [__meta_kubernetes_pod_node_name]
+      targetLabel: node

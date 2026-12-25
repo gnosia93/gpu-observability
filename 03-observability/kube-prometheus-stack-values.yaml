@@ -1,0 +1,43 @@
+grafana:
+  adminPassword: "workshop1234!"
+  nodeSelector:
+    role: system
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+
+prometheus:
+  prometheusSpec:
+    nodeSelector:
+      role: system
+    scrapeInterval: 15s
+    retention: 2d
+    # 모든 네임스페이스의 ServiceMonitor / PodMonitor 를 수집
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 500m
+        memory: 2Gi
+
+alertmanager:
+  enabled: false
+
+prometheusOperator:
+  nodeSelector:
+    role: system
+
+kube-state-metrics:
+  nodeSelector:
+    role: system
+
+# node-exporter 는 GPU 노드 포함 전체 노드에 배포. node 라벨을 붙여 대시보드에서 GPU 메트릭과 조인
+prometheus-node-exporter:
+  prometheus:
+    monitor:
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node

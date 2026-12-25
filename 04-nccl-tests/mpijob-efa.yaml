@@ -1,0 +1,77 @@
+# 렌더링: envsubst '$NCCL_IMAGE $NP $GPU_PER_NODE $GPU_NODE_COUNT $EFA_PER_NODE $EFA_RDMA' < mpijob-efa.yaml | kubectl apply -f -
+#
+# 2노드 x GPU_PER_NODE 개 GPU 로 nccl-tests 를 EFA(libfabric + aws-ofi-nccl) 경유로 실행합니다.
+# 대시보드 관찰을 위해 TEST_LOOPS 회 반복 실행합니다.
+apiVersion: kubeflow.org/v2beta1
+kind: MPIJob
+metadata:
+  name: nccl-tests-efa
+spec:
+  slotsPerWorker: ${GPU_PER_NODE}
+  launcherCreationPolicy: WaitForWorkersReady
+  runPolicy:
+    cleanPodPolicy: Running
+    backoffLimit: 3
+  mpiReplicaSpecs:
+    Launcher:
+      replicas: 1
+      template:
+        spec:
+          restartPolicy: OnFailure
+          nodeSelector:
+            role: system
+          containers:
+            - name: launcher
+              image: ${NCCL_IMAGE}
+              env:
+                - name: TEST_LOOPS
+                  value: "10"
+                - name: NCCL_TEST
+                  value: all_reduce_perf
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  for i in $(seq 1 $TEST_LOOPS); do
+                    echo "===== [EFA] loop $i / $TEST_LOOPS : $NCCL_TEST ====="
+                    /opt/amazon/openmpi/bin/mpirun \
+                      --allow-run-as-root --tag-output \
+                      -np ${NP} -npernode ${GPU_PER_NODE} --bind-to none \
+                      -x PATH -x LD_LIBRARY_PATH \
+                      -x FI_PROVIDER=efa \
+                      -x FI_EFA_USE_DEVICE_RDMA=${EFA_RDMA} \
+                      -x FI_EFA_USE_HUGE_PAGE=0 \
+                      -x FI_EFA_FORK_SAFE=1 \
+                      -x NCCL_DEBUG=INFO \
+                      -x NCCL_DEBUG_SUBSYS=INIT,NET \
+                      --mca pml ^cm,ucx \
+                      --mca btl tcp,self \
+                      --mca btl_tcp_if_exclude lo,docker0,veth_def_agent \
+                      /opt/nccl-tests/build/$NCCL_TEST -b 8 -e 2G -f 2 -g 1 -c 1 -n 100
+                  done
+    Worker:
+      replicas: ${GPU_NODE_COUNT}
+      template:
+        spec:
+          nodeSelector:
+            role: gpu
+          containers:
+            - name: worker
+              image: ${NCCL_IMAGE}
+              command: ["/bin/bash", "-c", "mkdir -p /var/run/sshd && /usr/sbin/sshd -De"]
+              resources:
+                requests:
+                  nvidia.com/gpu: ${GPU_PER_NODE}
+                  vpc.amazonaws.com/efa: ${EFA_PER_NODE}
+                  memory: 32Gi
+                limits:
+                  nvidia.com/gpu: ${GPU_PER_NODE}
+                  vpc.amazonaws.com/efa: ${EFA_PER_NODE}
+                  memory: 32Gi
+              volumeMounts:
+                - name: dshm
+                  mountPath: /dev/shm
+          volumes:
+            - name: dshm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 8Gi

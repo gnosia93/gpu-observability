@@ -1,0 +1,73 @@
+# 렌더링: envsubst '$NCCL_IMAGE $NP $GPU_PER_NODE $GPU_NODE_COUNT' < mpijob-socket.yaml | kubectl apply -f -
+#
+# 비교용: EFA 를 쓰지 않고 NCCL 내장 Socket(TCP) 트랜스포트로 노드 간 통신.
+# 트래픽이 ENI(커널 TCP/IP) 로 흐르므로 대시보드의 "ENI" 패널에 잡힙니다.
+apiVersion: kubeflow.org/v2beta1
+kind: MPIJob
+metadata:
+  name: nccl-tests-socket
+spec:
+  slotsPerWorker: ${GPU_PER_NODE}
+  launcherCreationPolicy: WaitForWorkersReady
+  runPolicy:
+    cleanPodPolicy: Running
+    backoffLimit: 3
+  mpiReplicaSpecs:
+    Launcher:
+      replicas: 1
+      template:
+        spec:
+          restartPolicy: OnFailure
+          nodeSelector:
+            role: system
+          containers:
+            - name: launcher
+              image: ${NCCL_IMAGE}
+              env:
+                - name: TEST_LOOPS
+                  value: "5"
+                - name: NCCL_TEST
+                  value: all_reduce_perf
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  for i in $(seq 1 $TEST_LOOPS); do
+                    echo "===== [Socket] loop $i / $TEST_LOOPS : $NCCL_TEST ====="
+                    /opt/amazon/openmpi/bin/mpirun \
+                      --allow-run-as-root --tag-output \
+                      -np ${NP} -npernode ${GPU_PER_NODE} --bind-to none \
+                      -x PATH -x LD_LIBRARY_PATH \
+                      -x NCCL_NET=Socket \
+                      -x NCCL_SOCKET_IFNAME=^lo,docker,veth \
+                      -x NCCL_DEBUG=INFO \
+                      -x NCCL_DEBUG_SUBSYS=INIT,NET \
+                      --mca pml ^cm,ucx \
+                      --mca btl tcp,self \
+                      --mca btl_tcp_if_exclude lo,docker0,veth_def_agent \
+                      /opt/nccl-tests/build/$NCCL_TEST -b 8 -e 2G -f 2 -g 1 -c 1 -n 20
+                  done
+    Worker:
+      replicas: ${GPU_NODE_COUNT}
+      template:
+        spec:
+          nodeSelector:
+            role: gpu
+          containers:
+            - name: worker
+              image: ${NCCL_IMAGE}
+              command: ["/bin/bash", "-c", "mkdir -p /var/run/sshd && /usr/sbin/sshd -De"]
+              resources:
+                requests:
+                  nvidia.com/gpu: ${GPU_PER_NODE}
+                  memory: 32Gi
+                limits:
+                  nvidia.com/gpu: ${GPU_PER_NODE}
+                  memory: 32Gi
+              volumeMounts:
+                - name: dshm
+                  mountPath: /dev/shm
+          volumes:
+            - name: dshm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 8Gi

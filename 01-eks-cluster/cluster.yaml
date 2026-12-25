@@ -1,0 +1,54 @@
+# envsubst < cluster.yaml > /tmp/cluster.yaml 로 렌더링 후 사용
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+metadata:
+  name: ${CLUSTER_NAME}
+  region: ${AWS_REGION}
+  version: "${K8S_VERSION}"
+
+availabilityZones: ["${AZ1}", "${AZ2}"]
+
+iam:
+  withOIDC: true
+
+addons:
+  - name: vpc-cni
+  - name: coredns
+  - name: kube-proxy
+  - name: eks-pod-identity-agent
+
+managedNodeGroups:
+  # 모니터링 스택, MPI Operator, nccl Launcher 가 올라가는 일반 노드
+  - name: system
+    instanceType: m6i.xlarge
+    amiFamily: AmazonLinux2023
+    desiredCapacity: 2
+    minSize: 2
+    maxSize: 3
+    volumeSize: 50
+    volumeType: gp3
+    privateNetworking: true
+    labels:
+      role: system
+
+  # EFA 지원 GPU 노드 2대
+  #  - efaEnabled: true 이면 eksctl 이 다음을 자동 구성합니다
+  #    * EFA 전용 Security Group (자기 자신에 대한 all traffic 허용)
+  #    * Cluster Placement Group
+  #    * 인스턴스가 지원하는 최대 개수의 EFA 인터페이스
+  #    * aws-efa-k8s-device-plugin DaemonSet
+  #  - GPU 인스턴스 타입이면 NVIDIA AMI 선택 + nvidia-device-plugin 설치도 자동
+  - name: gpu-efa
+    instanceType: ${GPU_INSTANCE_TYPE}
+    amiFamily: AmazonLinux2023
+    desiredCapacity: ${GPU_NODE_COUNT}
+    minSize: 0
+    maxSize: ${GPU_NODE_COUNT}
+    availabilityZones: ["${AZ1}"]
+    privateNetworking: true
+    efaEnabled: true
+    volumeSize: 300
+    volumeType: gp3
+    labels:
+      role: gpu
